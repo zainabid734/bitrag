@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.1
+
+- Streaming renders plain text at 10 Hz and parses Markdown once per answer; the
+  live view is skipped entirely when output is piped.
+- CPU loads no longer force Q8 KV cache or flash attention; prompt ingestion uses
+  `n_batch=2048` and logical-core batch threads while decode stays on physical cores.
+- Reasoning is suppressed by default across models: a generic direct-answer rule,
+  `<think>` / `reasoning_content` filtering, and `/no_think` injection when the GGUF
+  template supports it. `--think` opts back in.
+- Trimmed the system prompt file tree and tool preamble to cut first-token latency.
+- Decode now matches `llama-cli` within noise on the same GGUF and hardware.
+
 ## 0.4.0
 
 - Reworked the package around a single line-mode CLI: `ingest`, `bench`, `doctor`, and chat.

@@ -22,6 +22,7 @@ always with explicit approval and strict workspace confinement.
 - [Quick start](#quick-start)
 - [Example session](#example-session)
 - [At a glance](#at-a-glance)
+- [Performance](#performance)
 - [Safety model](#safety-model)
 - [Commands](#commands)
 - [Flags](#flags)
@@ -95,13 +96,13 @@ bitrag bench
 
 ```text
 $ bitrag qwen2.5-coder-1.5b-instruct-q6_k.gguf -w D:\Projects\my-app
-bitrag 0.4.0
+bitrag 0.4.1
 Model          : qwen2.5-coder-1.5b-instruct-q6_k.gguf
 ...
 
 my-app (Build) > who are you?
 I am Qwen2.5-Coder-1.5B-Instruct running inside the bitrag CLI.
-Build | qwen2.5-coder-1.5b-instruct-q6_k | TTFT 812 ms | Decode 18.4 tok/s
+Build | qwen2.5-coder-1.5b-instruct-q6_k | TTFT 6.4 s | Decode 10.3 tok/s
 
 my-app (Build) > add a timeout to fetch_config and run the tests
 [PROPOSED EDIT] ...
@@ -125,6 +126,35 @@ your workspace and every edit or command waits for a `y`.
 | **Model-agnostic** | Works with any GGUF; reads context length and chat templates from the file. |
 | **Plan / Build** | Read-only planning mode and a read/write build mode, one keystroke apart. |
 | **Optional RAG** | 1-bit binary vectors, SQLite text store, FAISS search, int8 rerank. |
+
+---
+
+## Performance
+
+bitrag runs the same llama.cpp kernels as `llama-cli`, so token decode stays close to
+the CLI. Everything bitrag adds around generation is kept off the hot path:
+
+- Markdown is parsed once per answer. While tokens stream, the view is plain text
+  refreshed at 10 Hz, and it is skipped entirely when output is piped.
+- On CPU, Q8 KV cache and flash attention are no longer forced on; llama.cpp's own
+  CPU defaults are used instead.
+- Prompt ingestion uses `n_batch=2048` and all logical cores, while token decode
+  stays on physical cores.
+- Reasoning is suppressed by default (`--think` opts back in), so thinking models
+  answer without spending hundreds of tokens first.
+- `--speculative` is available for edit-heavy work where prompt lookup pays off.
+
+Measured on Qwen2.5-Coder-1.5B-Instruct Q6_K, 2-core/4-thread CPU, ctx 4096,
+temperature 0, 256 tokens:
+
+| | bitrag | `llama-cli` |
+| --- | --- | --- |
+| Median decode | 10.3 tok/s | 10.5 tok/s |
+
+Decode is within measurement noise of llama.cpp; the Python binding bundles an
+older llama.cpp than a fresh `llama-cli` build, which accounts for the remaining
+few percent. The larger win is wall-clock on reasoning models, which no longer
+emit hidden reasoning by default.
 
 ---
 
@@ -172,6 +202,7 @@ Read [`SECURITY.md`](SECURITY.md) for the full policy.
 | `--max-tokens N` | Maximum tokens per reply |
 | `--gpu-layers N` | Layers to offload (`-1` for all) |
 | `--chat-format NAME` | Override the GGUF chat template |
+| `--think` | Let the model reason (default: reasoning suppressed for speed) |
 | `--show-think` | Show `<think>` / `<reasoning>` blocks |
 | `--allow-read DIR` | Extra read-only directory (repeatable) |
 | `--allow-sensitive` | Allow reading `.env`, keys, and similar files |

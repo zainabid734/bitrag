@@ -13,6 +13,7 @@ from bitrag.chat import (
     fit_history,
     messages_tokens,
     model_display_name,
+    template_supports_no_think,
     trim_history,
     truncate_to_tokens,
 )
@@ -212,6 +213,27 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("qwen2.5-coder-1.5b-instruct-q6_k", prompt)
         self.assertIn("Never claim to be bitrag itself", prompt)
         self.assertNotIn("You are bitrag", prompt)
+
+    def test_prompt_suppresses_reasoning_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt = build_system_prompt(
+                PathPolicy(tmp), tools=False, template_no_think=True
+            )
+        self.assertIn("without hidden reasoning", prompt)
+        self.assertIn("/no_think", prompt)
+
+    def test_think_flag_keeps_reasoning_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt = build_system_prompt(
+                PathPolicy(tmp), tools=False, think=True, template_no_think=True
+            )
+        self.assertNotIn("without hidden reasoning", prompt)
+        self.assertNotIn("/no_think", prompt)
+
+    def test_template_supports_no_think(self):
+        self.assertTrue(template_supports_no_think("{% if '/no_think' in content %}"))
+        self.assertFalse(template_supports_no_think("{{ messages }}"))
+        self.assertFalse(template_supports_no_think(None))
 
     def test_model_display_name(self):
         self.assertEqual(model_display_name("models/Qwen2.5-Coder-7B.Q6_K.gguf"),
