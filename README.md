@@ -1,5 +1,10 @@
 # bitrag
 
+[![PyPI](https://img.shields.io/pypi/v/bitrag.svg)](https://pypi.org/project/bitrag/)
+[![Python](https://img.shields.io/pypi/pyversions/bitrag.svg)](https://pypi.org/project/bitrag/)
+[![CI](https://github.com/zainabid734/bitrag/actions/workflows/ci.yml/badge.svg)](https://github.com/zainabid734/bitrag/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **A safety-first local coding agent for any GGUF model, with optional 1-bit binary RAG.**
 
 `bitrag` profiles your hardware once, loads a `.gguf` model with sensible fallbacks,
@@ -134,3 +139,13 @@ python -m twine check dist/*
 The test suite covers path confinement, sensitive-file blocking, edit semantics,
 newline/BOM preservation, token budgets, model identity, the tool-call parser, stream
 filters, command parsing, CLI dispatch, and GGUF metadata reading.
+
+### Releasing
+
+Publishing uses PyPI trusted publishing, so no API token is stored.
+
+1. Bump `__version__` in `bitrag/__init__.py` and update `CHANGELOG.md`.
+2. Commit, tag, and push: `git tag vX.Y.Z && git push origin main --tags`.
+3. Create a GitHub Release from the tag; the `Publish` workflow builds the wheel and
+   sdist, runs `twine check`, and uploads to PyPI.
+4. For a dry run, run the `Publish` workflow manually with target `testpypi`.

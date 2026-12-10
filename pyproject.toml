@@ -47,7 +47,10 @@ dev = [
 bitrag = "bitrag.cli:main"
 
 [project.urls]
-Homepage = "https://pypi.org/project/bitrag/"
+Homepage = "https://github.com/zainabid734/bitrag"
+Repository = "https://github.com/zainabid734/bitrag"
+Issues = "https://github.com/zainabid734/bitrag/issues"
+Changelog = "https://github.com/zainabid734/bitrag/blob/main/CHANGELOG.md"
 
 [tool.setuptools.dynamic]
 version = { attr = "bitrag.__version__" }
