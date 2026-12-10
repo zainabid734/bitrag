@@ -2,6 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/bitrag.svg)](https://pypi.org/project/bitrag/)
 [![Python](https://img.shields.io/pypi/pyversions/bitrag.svg)](https://pypi.org/project/bitrag/)
+[![Downloads](https://img.shields.io/pypi/dm/bitrag.svg)](https://pypi.org/project/bitrag/)
 [![CI](https://github.com/zainabid734/bitrag/actions/workflows/ci.yml/badge.svg)](https://github.com/zainabid734/bitrag/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -11,6 +12,27 @@
 and gives you a small terminal agent that can search, read, edit, and run commands —
 always with explicit approval and strict workspace confinement.
 
+> **Runs entirely on your machine.** No API keys, no telemetry, no code leaves the box.
+
+---
+
+## Contents
+
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Example session](#example-session)
+- [At a glance](#at-a-glance)
+- [Safety model](#safety-model)
+- [Commands](#commands)
+- [Flags](#flags)
+- [Model compatibility](#model-compatibility)
+- [Optional RAG](#optional-rag)
+- [FAQ](#faq)
+- [Disclaimer](#disclaimer)
+- [Development](#development)
+
+---
+
 ## Install
 
 ```bash
@@ -18,7 +40,35 @@ pip install bitrag
 pip install "bitrag[rag]"   # optional: document indexing and semantic search
 ```
 
-Requires Python 3.10+ and a working `llama-cpp-python` build for your platform.
+Requires **Python 3.10+** and a working `llama-cpp-python` build for your platform.
+
+<details>
+<summary><strong>Windows: prebuilt llama-cpp-python wheel (recommended)</strong></summary>
+
+Compiling `llama-cpp-python` from source needs a C++ toolchain. Skip that by installing
+a wheel first, then bitrag:
+
+```powershell
+pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+pip install bitrag
+```
+
+For NVIDIA, swap `cpu` for the CUDA wheel index that matches your CUDA version.
+</details>
+
+<details>
+<summary><strong>Verify the install</strong></summary>
+
+```bash
+bitrag --version
+bitrag doctor
+```
+
+`doctor` reports Python, platform, llama-cpp availability, GPU offload, optional RAG
+packages, detected hardware, and whether a local index is valid.
+</details>
+
+---
 
 ## Quick start
 
@@ -39,6 +89,8 @@ bitrag doctor
 bitrag bench
 ```
 
+---
+
 ## Example session
 
 ```text
@@ -58,6 +110,44 @@ Apply this edit? y
 Run this command? y
 ```
 
+The status line always names the model that answered. The tool preamble runs inside
+your workspace and every edit or command waits for a `y`.
+
+---
+
+## At a glance
+
+| | |
+| --- | --- |
+| **100% local** | GGUF models run in-process through `llama-cpp-python`; no network calls. |
+| **Approval-gated** | Every edit and command is shown and needs explicit confirmation. |
+| **Confined** | File tools cannot escape the workspace or approved read-only roots. |
+| **Model-agnostic** | Works with any GGUF; reads context length and chat templates from the file. |
+| **Plan / Build** | Read-only planning mode and a read/write build mode, one keystroke apart. |
+| **Optional RAG** | 1-bit binary vectors, SQLite text store, FAISS search, int8 rerank. |
+
+---
+
+## Safety model
+
+- **No auto-approval.** Every file edit and shell command is shown and requires `y`.
+- **Workspace confinement.** Tool paths are resolved (including symlinks) and must stay
+  inside the workspace or an explicit `--allow-read` directory.
+- **Sensitive-file denylist.** `.env`, `.ssh`, `.git`, private keys, and credential
+  stores are blocked unless `--allow-sensitive` is set.
+- **No shell.** Commands are split into an argument vector and executed without
+  `shell=True`; pipes, redirection, globs, substitutions, and shell wrappers such as
+  `cmd`, PowerShell, and `sh` are rejected. The process tree is killed on timeout and
+  output is capped in chunks.
+- **Sanitised output.** ANSI escapes and control characters from files, shell output,
+  and model text are stripped before display.
+- **Untrusted tool results.** Tool output is defused and wrapped so file contents cannot
+  forge `<tool_call>` frames or act as instructions.
+
+Read [`SECURITY.md`](SECURITY.md) for the full policy.
+
+---
+
 ## Commands
 
 | Command | Purpose |
@@ -69,6 +159,8 @@ Run this command? y
 | `/clear` | Reset conversation memory and the KV cache |
 | `/help` | Show all commands |
 | `exit` / `quit` | Leave bitrag |
+
+---
 
 ## Flags
 
@@ -88,21 +180,7 @@ Run this command? y
 | `--speculative` | Enable prompt-lookup decoding (off by default; uses extra RAM) |
 | `--recalibrate` | Re-detect and cache hardware settings |
 
-## Safety model
-
-- **No auto-approval.** Every file edit and shell command is shown and requires `y`.
-- **Workspace confinement.** Tool paths are resolved (including symlinks) and must stay
-  inside the workspace or an explicit `--allow-read` directory.
-- **Sensitive-file denylist.** `.env`, `.ssh`, `.git`, private keys, and credential
-  stores are blocked unless `--allow-sensitive` is set.
-- **No shell.** Commands are split into an argument vector and executed without
-  `shell=True`; pipes, redirection, globs, substitutions, and shell wrappers such as
-  `cmd`, PowerShell, and `sh` are rejected. The process tree is killed on timeout and
-  output is capped in chunks.
-- **Sanitised output.** ANSI escapes and control characters from files, shell output,
-  and model text are stripped before display.
-- **Untrusted tool results.** Tool output is defused and wrapped so file contents cannot
-  forge `<tool_call>` frames or act as instructions.
+---
 
 ## Model compatibility
 
@@ -118,12 +196,76 @@ Run this command? y
 - The model keeps its own identity: the system prompt names the loaded model, and the
   per-turn status line shows which model is answering.
 
+---
+
 ## Optional RAG
 
 `bitrag[rag]` installs `fastembed` and `faiss-cpu`. The index stores text in SQLite and
 1-bit binary vectors in FAISS; an int8 sidecar provides a second-stage rerank. Retrieval
 falls back to lexical search when the extras are missing, so chat mode always works.
 Run `bitrag ingest --sample` to create a demo index without any documents.
+
+<details>
+<summary><strong>How the index is built</strong></summary>
+
+1. Documents are split into overlapping word windows.
+2. A local embedding model (`fastembed`) turns each chunk into a float vector.
+3. Per-dimension medians become thresholds; each dimension is reduced to one bit.
+4. Bits are packed into byte vectors and stored in a FAISS `IndexBinaryFlat`.
+5. Text and source paths go into SQLite; an int8 copy is kept for reranking.
+6. Rebuilding writes to a temp directory and swaps in atomically, so a failed build
+   never destroys a working index.
+</details>
+
+---
+
+## FAQ
+
+<details>
+<summary><strong>Do I need a GPU?</strong></summary>
+
+No. bitrag runs on CPU. `--gpu-layers -1` offloads everything when a compatible
+`llama-cpp-python` build and GPU are present; the loader falls back automatically.
+</details>
+
+<details>
+<summary><strong>Does it send my code anywhere?</strong></summary>
+
+No. The model runs in-process and bitrag makes no network requests. The only optional
+download is the embedding model when you use the RAG extra.
+</details>
+
+<details>
+<summary><strong>Can I use a model without a chat template?</strong></summary>
+
+Yes. bitrag picks a sensible fallback from the model name and metadata, and you can
+force one with `--chat-format`.
+</details>
+
+<details>
+<summary><strong>Why is speculative decoding off by default?</strong></summary>
+
+Prompt-lookup decoding in `llama-cpp-python` needs `n_batch == n_ctx` and a large
+logits buffer. bitrag estimates the RAM cost and keeps it off unless you opt in and
+the buffer fits safely.
+</details>
+
+<details>
+<summary><strong>Can it edit files without asking?</strong></summary>
+
+No. Every write and command waits for confirmation. Use Plan mode (`/mode`) for a
+strictly read-only session.
+</details>
+
+---
+
+## Disclaimer
+
+bitrag is an independent project by [zainabid734](https://github.com/zainabid734).
+It is not affiliated with, endorsed by, or connected to any other project,
+company, or product using the "BITRAG" name.
+
+---
 
 ## Development
 
@@ -140,7 +282,8 @@ The test suite covers path confinement, sensitive-file blocking, edit semantics,
 newline/BOM preservation, token budgets, model identity, the tool-call parser, stream
 filters, command parsing, CLI dispatch, and GGUF metadata reading.
 
-### Releasing
+<details>
+<summary><strong>Releasing</strong></summary>
 
 Publishing uses PyPI trusted publishing, so no API token is stored.
 
@@ -149,3 +292,10 @@ Publishing uses PyPI trusted publishing, so no API token is stored.
 3. Create a GitHub Release from the tag; the `Publish` workflow builds the wheel and
    sdist, runs `twine check`, and uploads to PyPI.
 4. For a dry run, run the `Publish` workflow manually with target `testpypi`.
+</details>
+
+---
+
+<p align="center">
+  <sub>Built for local models, boring on purpose.</sub>
+</p>
