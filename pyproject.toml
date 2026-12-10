@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=77.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bitrag"
+dynamic = ["version"]
+description = "Safety-first local coding agent for any GGUF model, with optional 1-bit binary RAG"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Zain" }
+]
+requires-python = ">=3.10"
+keywords = ["llm", "gguf", "llama-cpp", "rag", "coding-agent", "binary-quantization", "edge-ai", "cli"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy>=1.24.0,<3",
+    "llama-cpp-python>=0.3.0,<0.4.0",
+    "psutil>=5.9.0,<8",
+    "rich>=13.0.0,<16",
+]
+
+[project.optional-dependencies]
+rag = [
+    "faiss-cpu>=1.8.0,<2",
+    "fastembed>=0.3.0,<1",
+]
+dev = [
+    "build>=1.2.0,<2",
+    "ruff>=0.6.0,<1",
+    "twine>=5.0.0,<7",
+]
+
+[project.scripts]
+bitrag = "bitrag.cli:main"
+
+[project.urls]
+Homepage = "https://pypi.org/project/bitrag/"
+
+[tool.setuptools.dynamic]
+version = { attr = "bitrag.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["bitrag*"]
+exclude = ["tests*", "bitrag.tests*"]
+namespaces = false
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
