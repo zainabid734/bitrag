@@ -9,8 +9,11 @@ from unittest import mock
 from bitrag import __version__
 from bitrag.chat import (
     _speculative_disabled_reason,
+    apply_prompt_flags,
+    build_parser,
     build_system_prompt,
     fit_history,
+    make_system_message,
     messages_tokens,
     model_display_name,
     template_supports_no_think,
@@ -255,6 +258,25 @@ class HistoryTests(unittest.TestCase):
             minimal = build_system_prompt(PathPolicy(tmp), minimal=True)
         self.assertNotIn("<tool_call>", minimal)
         self.assertLess(len(minimal), len(full))
+
+    def test_raw_mode_sends_no_system_message(self):
+        args = build_parser().parse_args(["model.gguf", "--raw"])
+        with tempfile.TemporaryDirectory() as tmp:
+            message = make_system_message(args, PathPolicy(tmp), "Build", False, "m")
+        self.assertIsNone(message)
+
+    def test_raw_flag_disables_tools(self):
+        args = build_parser().parse_args(["model.gguf", "--raw"])
+        apply_prompt_flags(args)
+        self.assertTrue(args.no_tools)
+        self.assertEqual(args.max_steps, 1)
+
+    def test_non_raw_mode_still_builds_a_system_message(self):
+        args = build_parser().parse_args(["model.gguf"])
+        with tempfile.TemporaryDirectory() as tmp:
+            message = make_system_message(args, PathPolicy(tmp), "Build", True, "m")
+        self.assertEqual(message["role"], "system")
+        self.assertIn("<tool_call>", message["content"])
 
     def test_model_display_name(self):
         self.assertEqual(model_display_name("models/Qwen2.5-Coder-7B.Q6_K.gguf"),

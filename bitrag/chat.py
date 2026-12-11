@@ -157,6 +157,37 @@ def build_system_prompt(
     )
 
 
+def make_system_message(
+    args,
+    policy: PathPolicy,
+    mode: str,
+    tools_enabled: bool,
+    model_name: str,
+) -> dict | None:
+    """Build the system message, or ``None`` in raw mode.
+
+    Raw mode sends nothing but the user's own text: no identity, no workspace
+    rules, no tool protocol, no file tree and no reasoning hint.  This keeps the
+    prompt identical to what ``llama-cli`` would see, so first-token latency
+    drops to the model's own prompt-eval time.
+    """
+    if getattr(args, "raw", False):
+        return None
+    return {
+        "role": "system",
+        "content": build_system_prompt(
+            policy,
+            mode=mode,
+            tools=tools_enabled,
+            model_name=model_name,
+            think=bool(getattr(args, "think", False)),
+            template_no_think=bool(getattr(args, "template_no_think", False)),
+            include_tree=bool(getattr(args, "tree", False)),
+            minimal=bool(getattr(args, "minimal", False)),
+        ),
+    }
+
+
 def template_supports_no_think(chat_template: str | None) -> bool:
     """True when the GGUF template understands Qwen-style ``/no_think``."""
     return bool(chat_template) and "no_think" in str(chat_template).lower()
@@ -425,6 +456,7 @@ def stream_turn(llm, history: list[dict], args, n_ctx: int) -> tuple[str, int, f
     """
     raw_parts: list[str] = []
     display_parts: list[str] = []
+    raw_mode = bool(getattr(args, "raw", False))
     think = ThinkFilter()
     tool_filter = ToolCallFilter()
     first_token = None
@@ -473,7 +505,7 @@ def stream_turn(llm, history: list[dict], args, n_ctx: int) -> tuple[str, int, f
                     if reasoning:
                         if first_token is None:
                             first_token = time.perf_counter()
-                        if args.show_think:
+                        if args.show_think or raw_mode:
                             push(reasoning)
                     piece = delta.get("content") or ""
                     if not piece:
@@ -481,12 +513,19 @@ def stream_turn(llm, history: list[dict], args, n_ctx: int) -> tuple[str, int, f
                     if first_token is None:
                         first_token = time.perf_counter()
                     raw_parts.append(piece)
+                    if raw_mode:
+                        push(piece)
+                        continue
                     shown = piece if args.show_think else think.feed(piece)
                     push(tool_filter.feed(shown))
-                tail = "" if args.show_think else think.flush()
+                if raw_mode:
+                    tail = ""
+                else:
+                    tail = "" if args.show_think else think.flush()
                 if tail:
                     push(tool_filter.feed(tail))
-                push(tool_filter.flush())
+                if not raw_mode:
+                    push(tool_filter.flush())
                 stream_end = time.perf_counter()
                 if use_live and display_parts:
                     live.update(Markdown(sanitize_text("".join(display_parts))))
@@ -558,26 +597,15 @@ def _hardware_table(
 def run_repl(llm, args, policy: PathPolicy, hw: dict, ctx: int) -> None:
     mode = "Build"
     tools_enabled = not args.no_tools
+    raw_mode = bool(getattr(args, "raw", False))
     model_name = model_display_name(args.model)
-    system_msg = {
-        "role": "system",
-        "content": build_system_prompt(
-            policy,
-            mode=mode,
-            tools=tools_enabled,
-            model_name=model_name,
-            think=args.think,
-            template_no_think=args.template_no_think,
-            include_tree=args.tree,
-            minimal=args.minimal,
-        ),
-    }
-    history: list[dict] = [system_msg]
+    system_msg = make_system_message(args, policy, mode, tools_enabled, model_name)
+    history: list[dict] = [system_msg] if system_msg is not None else []
     max_inject = max(2_000, min(ctx * 8, 200_000))
     inject_tokens = max(128, min(ctx // 3, 4_096))
     tool_tokens = max(128, min(ctx // 4, 2_048))
 
-    if getattr(args, "warmup", False):
+    if getattr(args, "warmup", False) and system_msg is not None:
         _notice("Warming up the prompt cache...")
         try:
             llm.create_chat_completion(
@@ -590,12 +618,21 @@ def run_repl(llm, args, policy: PathPolicy, hw: dict, ctx: int) -> None:
         console.print(Rule("[bold cyan]bitrag[/bold cyan]", style="dim"))
         console.print(
             Text(
-                "Commands: /mode /workspace /index /history /clear /help  |  exit to quit",
+                (
+                    "raw mode: your text goes to the model unchanged, no tools  |  "
+                    "exit to quit"
+                )
+                if raw_mode
+                else "Commands: /mode /workspace /index /history /clear /help  |  exit to quit",
                 style="dim",
             )
         )
     else:
-        print("[bitrag] Commands: /mode /workspace /index /history /clear /help | exit")
+        print(
+            "[bitrag] raw mode: no system prompt, no tools | exit"
+            if raw_mode
+            else "[bitrag] Commands: /mode /workspace /index /history /clear /help | exit"
+        )
 
     def confirm_edit(diff: str) -> bool:
         _show("PROPOSED EDIT", diff, border="yellow")
@@ -653,30 +690,23 @@ def run_repl(llm, args, policy: PathPolicy, hw: dict, ctx: int) -> None:
                 _notice(f"Cannot switch workspace: {exc}")
                 continue
             policy = new_policy
-            system_msg["content"] = build_system_prompt(
-                policy,
-                mode=mode,
-                tools=tools_enabled,
-                model_name=model_name,
-                think=args.think,
-                template_no_think=args.template_no_think,
-                include_tree=args.tree,
-                minimal=args.minimal,
+            system_msg = make_system_message(
+                args, policy, mode, tools_enabled, model_name
             )
+            if history and history[0].get("role") == "system" and system_msg:
+                history[0] = system_msg
             _notice(f"Workspace: {policy.root}")
             continue
         if command == "/mode":
             mode = "Plan" if mode == "Build" else "Build"
-            system_msg["content"] = build_system_prompt(
-                policy,
-                mode=mode,
-                tools=tools_enabled,
-                model_name=model_name,
-                think=args.think,
-                template_no_think=args.template_no_think,
-                include_tree=args.tree,
-                minimal=args.minimal,
+            if raw_mode:
+                _notice(f"Mode is {mode}, but --raw sends no prompt, so it has no effect.")
+                continue
+            system_msg = make_system_message(
+                args, policy, mode, tools_enabled, model_name
             )
+            if history and history[0].get("role") == "system" and system_msg:
+                history[0] = system_msg
             _notice(f"Switched to {mode} mode.")
             continue
         if command == "/clear":
@@ -684,29 +714,33 @@ def run_repl(llm, args, policy: PathPolicy, hw: dict, ctx: int) -> None:
                 llm.reset()
             except Exception:
                 pass
-            history = [system_msg]
+            history = [system_msg] if system_msg is not None else []
             _notice("Conversation memory cleared.")
             continue
         if command == "/history":
-            if len(history) <= 1:
+            visible = history[1:] if system_msg is not None else history
+            if not visible:
                 _notice("No conversation history yet.")
             else:
-                for message in history[1:]:
+                for message in visible:
                     preview = sanitize_text(str(message.get("content", "")), max_chars=180)
                     _notice(f"{message.get('role', '?').upper()}: {preview}")
             continue
 
-        enriched = resolve_inline_paths(
-            policy,
-            user_input,
-            threads=args.threads,
-            max_chars=max_inject,
-            max_total_chars=max_inject,
-            on_notice=_notice,
-        )
-        enriched = truncate_to_tokens(
-            llm, enriched, token_count(llm, user_input) + inject_tokens
-        )
+        if raw_mode:
+            enriched = user_input
+        else:
+            enriched = resolve_inline_paths(
+                policy,
+                user_input,
+                threads=args.threads,
+                max_chars=max_inject,
+                max_total_chars=max_inject,
+                on_notice=_notice,
+            )
+            enriched = truncate_to_tokens(
+                llm, enriched, token_count(llm, user_input) + inject_tokens
+            )
         history.append({"role": "user", "content": enriched})
 
         for step in range(args.max_steps):
@@ -727,9 +761,10 @@ def run_repl(llm, args, policy: PathPolicy, hw: dict, ctx: int) -> None:
 
             if tokens or interrupted:
                 model_label = model_name if len(model_name) <= 32 else model_name[:31] + "…"
+                turns = len(history) // 2 if raw_mode else (len(history) - 1) // 2
                 stats = (
                     f"{mode} | {model_label} | TTFT {ttft:.0f} ms | Decode {tps:.1f} tok/s"
-                    f" | {tokens} tokens | Turns {(len(history) - 1) // 2}"
+                    f" | {tokens} tokens | Turns {turns}"
                 )
                 _notice(stats)
             if interrupted:
@@ -777,6 +812,17 @@ def run_repl(llm, args, policy: PathPolicy, hw: dict, ctx: int) -> None:
                 _notice("[Tool step limit reached; answer without more tools.]")
 
 
+def apply_prompt_flags(args) -> None:
+    """Normalise the prompt-related flags into their effective settings."""
+    if args.minimal:
+        args.no_tools = True
+    if args.raw:
+        # Raw mode is pure pass-through, so every bitrag-side mechanism that
+        # would otherwise add text or post-process output is switched off.
+        args.no_tools = True
+        args.max_steps = 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bitrag",
@@ -806,6 +852,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Include a short workspace file tree in the prompt")
     parser.add_argument("--minimal", action="store_true",
                         help="Smallest prompt for plain chat (implies --no-tools)")
+    parser.add_argument("--raw", action="store_true",
+                        help="Send only your text: no system prompt, no instructions, no tools")
     parser.add_argument("--warmup", action="store_true",
                         help="Evaluate the system prompt at startup to cut first-token latency")
     parser.add_argument("--no-flash-attn", action="store_true", help="Disable flash attention")
@@ -868,8 +916,7 @@ def main(argv: list[str] | None = None) -> int:
         logical = int(hw.get("logical_cores") or args.threads)
         if logical > args.threads:
             args.threads = min(8, logical)
-    if args.minimal:
-        args.no_tools = True
+    apply_prompt_flags(args)
 
     try:
         policy = PathPolicy(

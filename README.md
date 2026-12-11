@@ -96,7 +96,7 @@ bitrag bench
 
 ```text
 $ bitrag qwen2.5-coder-1.5b-instruct-q6_k.gguf -w D:\Projects\my-app
-bitrag 0.4.2
+bitrag 0.4.3
 Model          : qwen2.5-coder-1.5b-instruct-q6_k.gguf
 ...
 
@@ -141,8 +141,9 @@ the CLI. Everything bitrag adds around generation is kept off the hot path:
 - Prompt ingestion uses `n_batch=2048` and all logical cores. Decode uses physical
   cores for smaller models and logical cores for GGUFs of 2 GB or more.
 - The workspace file tree is no longer injected by default (`--tree` adds it), which
-  cuts first-token latency. `--minimal` gives the smallest possible chat prompt, and
-  `--warmup` evaluates the system prompt at startup so the first reply starts sooner.
+  cuts first-token latency. `--minimal` gives the smallest possible chat prompt,
+  `--raw` sends only your text with no prompt at all, and `--warmup` evaluates the
+  system prompt at startup so the first reply starts sooner.
 - Reasoning is suppressed by default (`--think` opts back in), so thinking models
   answer without spending hundreds of tokens first.
 - `--speculative` is available for edit-heavy work where prompt lookup pays off.
@@ -154,14 +155,40 @@ Measured on a 2-core/4-thread CPU, ctx 4096, temperature 0, 64 tokens:
 | Qwen2.5-Coder-1.5B Q6_K | 10.6 tok/s | 11.6 tok/s |
 | Phi-3.1-mini-128k Q5_K_L | 4.5 tok/s | 5.9 tok/s |
 
-With the lean prompt and `--no-tools`, first-token latency on Phi fell from about
-25 s to 10–14 s. Tool-enabled sessions still pay for the tool protocol, so use
-`--minimal` for plain chat.
+With `--no-tools`, first-token latency on Phi fell from about 25 s to 10–14 s. With
+`--raw` there is no prompt to evaluate at all: measured TTFT was 3.2–3.8 s on Phi and
+2.1–4.8 s on Qwen, versus 13.8 s and 5.6–5.7 s with the lean prompt. Tool-enabled
+sessions still pay for the tool protocol, so use `--minimal` or `--raw` for chat.
 
 bitrag now matches a direct `llama-cpp-python` call with the same settings. The
 remaining ~10–20% is the older, MSVC-built llama.cpp bundled in the Python wheel;
 a fresh `llama-cli` is clang-built. Rebuilding `llama-cpp-python` against current
 llama.cpp closes that final gap.
+
+### Raw mode
+
+`--raw` removes the prompt entirely. Your text goes to the model through its own GGUF
+chat template, and the reply streams out unmodified: no system message, no identity,
+no workspace rules, no tool protocol, no file tree, no reasoning hint, and no output
+filtering. Use it when you want the model's own behavior at the lowest possible
+latency, or when you want to measure bitrag against `llama-cli` on equal terms.
+
+```bash
+bitrag model.gguf --raw
+```
+
+Because there is no prompt, there are also no tools and no model-identity behavior.
+That is the trade-off, not a bug.
+
+### Why a C rewrite would not help
+
+Decode on CPU is memory-bandwidth bound: each token streams the whole model through
+RAM. On a dual-core laptop that is about 15.8 GB/s, so `tok/s ≈ 15.8 / model_size_GB`.
+bitrag's Python layer costs roughly 0.016 ms per token (0.008%), while llama.cpp's
+C++ SIMD kernels do the other 99.99%. Rewriting the wrapper in C would not change the
+kernels, the compiler that built them, or the memory bus. See
+[`docs/SPEED.md`](https://github.com/zainabid734/bitrag/blob/main/docs/SPEED.md) for
+the measurements, the levers that *do* raise tok/s, and a clang rebuild recipe.
 
 ---
 
@@ -214,6 +241,7 @@ Read [`SECURITY.md`](SECURITY.md) for the full policy.
 | `--allow-read DIR` | Extra read-only directory (repeatable) |
 | `--allow-sensitive` | Allow reading `.env`, keys, and similar files |
 | `--no-tools` | Disable all tools |
+| `--raw` | Send only your text: no system prompt, no instructions, no tools (fastest) |
 | `--tree` | Include a short workspace file tree in the prompt (off by default) |
 | `--minimal` | Smallest chat prompt; implies `--no-tools` |
 | `--warmup` | Evaluate the system prompt at startup to cut first-token latency |

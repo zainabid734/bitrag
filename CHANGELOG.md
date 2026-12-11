@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.3
+
+- Added `--raw`: a pure pass-through mode that sends **only your text** to the model.
+  No system prompt, no identity, no workspace rules, no tool protocol, no file tree
+  and no reasoning hint, and model output is streamed unmodified. This is the fastest
+  path and the closest bitrag gets to `llama-cli`.
+- `--raw` implies `--no-tools` and a single turn; `/mode` reports that it has no
+  effect while raw mode is active.
+- Added `docs/SPEED.md`: where generation time actually goes (memory bandwidth), which
+  levers raise tok/s, and a clang rebuild recipe for `llama-cpp-python`.
+
 ## 0.4.2
 
 - CPU loading now prefers flash attention + Q8 KV cache, falling back to flash-only
