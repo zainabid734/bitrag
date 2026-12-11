@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.2
+
+- CPU loading now prefers flash attention + Q8 KV cache, falling back to flash-only
+  and then plain when the build rejects them. This recovers most of the decode gap
+  against `llama-cli` on CPU (Phi-3.1-mini: 3.9 → 4.5 tok/s).
+- Decode threads are size-aware: physical cores for small GGUFs, logical cores for
+  models of 2 GB or more.
+- The workspace file tree is no longer injected by default. `--tree` restores it,
+  and `--minimal` gives the smallest possible chat prompt.
+- Added `--warmup` to evaluate the system prompt at startup and cut first-token
+  latency. With the lean prompt, Phi TTFT dropped from about 25 s to 10–14 s.
+- Compressed the tool protocol and identity preamble without dropping safety rules.
+
 ## 0.4.1
 
 - Streaming renders plain text at 10 Hz and parses Markdown once per answer; the

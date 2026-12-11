@@ -96,13 +96,13 @@ bitrag bench
 
 ```text
 $ bitrag qwen2.5-coder-1.5b-instruct-q6_k.gguf -w D:\Projects\my-app
-bitrag 0.4.1
+bitrag 0.4.2
 Model          : qwen2.5-coder-1.5b-instruct-q6_k.gguf
 ...
 
 my-app (Build) > who are you?
 I am Qwen2.5-Coder-1.5B-Instruct running inside the bitrag CLI.
-Build | qwen2.5-coder-1.5b-instruct-q6_k | TTFT 6.4 s | Decode 10.3 tok/s
+Build | qwen2.5-coder-1.5b-instruct-q6_k | TTFT 3.6 s | Decode 10.6 tok/s
 
 my-app (Build) > add a timeout to fetch_config and run the tests
 [PROPOSED EDIT] ...
@@ -136,25 +136,32 @@ the CLI. Everything bitrag adds around generation is kept off the hot path:
 
 - Markdown is parsed once per answer. While tokens stream, the view is plain text
   refreshed at 10 Hz, and it is skipped entirely when output is piped.
-- On CPU, Q8 KV cache and flash attention are no longer forced on; llama.cpp's own
-  CPU defaults are used instead.
-- Prompt ingestion uses `n_batch=2048` and all logical cores, while token decode
-  stays on physical cores.
+- On CPU, flash attention + Q8 KV cache are tried first (the fastest configuration on
+  current llama.cpp), with flash-only and plain fallbacks if the build rejects them.
+- Prompt ingestion uses `n_batch=2048` and all logical cores. Decode uses physical
+  cores for smaller models and logical cores for GGUFs of 2 GB or more.
+- The workspace file tree is no longer injected by default (`--tree` adds it), which
+  cuts first-token latency. `--minimal` gives the smallest possible chat prompt, and
+  `--warmup` evaluates the system prompt at startup so the first reply starts sooner.
 - Reasoning is suppressed by default (`--think` opts back in), so thinking models
   answer without spending hundreds of tokens first.
 - `--speculative` is available for edit-heavy work where prompt lookup pays off.
 
-Measured on Qwen2.5-Coder-1.5B-Instruct Q6_K, 2-core/4-thread CPU, ctx 4096,
-temperature 0, 256 tokens:
+Measured on a 2-core/4-thread CPU, ctx 4096, temperature 0, 64 tokens:
 
-| | bitrag | `llama-cli` |
+| Model | bitrag | `llama-cli` |
 | --- | --- | --- |
-| Median decode | 10.3 tok/s | 10.5 tok/s |
+| Qwen2.5-Coder-1.5B Q6_K | 10.6 tok/s | 11.6 tok/s |
+| Phi-3.1-mini-128k Q5_K_L | 4.5 tok/s | 5.9 tok/s |
 
-Decode is within measurement noise of llama.cpp; the Python binding bundles an
-older llama.cpp than a fresh `llama-cli` build, which accounts for the remaining
-few percent. The larger win is wall-clock on reasoning models, which no longer
-emit hidden reasoning by default.
+With the lean prompt and `--no-tools`, first-token latency on Phi fell from about
+25 s to 10–14 s. Tool-enabled sessions still pay for the tool protocol, so use
+`--minimal` for plain chat.
+
+bitrag now matches a direct `llama-cpp-python` call with the same settings. The
+remaining ~10–20% is the older, MSVC-built llama.cpp bundled in the Python wheel;
+a fresh `llama-cli` is clang-built. Rebuilding `llama-cpp-python` against current
+llama.cpp closes that final gap.
 
 ---
 
@@ -207,7 +214,10 @@ Read [`SECURITY.md`](SECURITY.md) for the full policy.
 | `--allow-read DIR` | Extra read-only directory (repeatable) |
 | `--allow-sensitive` | Allow reading `.env`, keys, and similar files |
 | `--no-tools` | Disable all tools |
-| `--no-flash-attn`, `--no-kv-quant` | Disable optional optimisations |
+| `--tree` | Include a short workspace file tree in the prompt (off by default) |
+| `--minimal` | Smallest chat prompt; implies `--no-tools` |
+| `--warmup` | Evaluate the system prompt at startup to cut first-token latency |
+| `--no-flash-attn`, `--no-kv-quant` | Disable optional CPU/GPU optimisations |
 | `--speculative` | Enable prompt-lookup decoding (off by default; uses extra RAM) |
 | `--recalibrate` | Re-detect and cache hardware settings |
 

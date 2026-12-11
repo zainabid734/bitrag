@@ -235,6 +235,27 @@ class HistoryTests(unittest.TestCase):
         self.assertFalse(template_supports_no_think("{{ messages }}"))
         self.assertFalse(template_supports_no_think(None))
 
+    def test_prompt_omits_tree_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "unique_marker_file.py").write_text("x = 1", encoding="utf-8")
+            prompt = build_system_prompt(PathPolicy(tmp), tools=False)
+        self.assertNotIn("unique_marker_file.py", prompt)
+
+    def test_prompt_includes_tree_when_requested(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "unique_marker_file.py").write_text("x = 1", encoding="utf-8")
+            prompt = build_system_prompt(
+                PathPolicy(tmp), tools=False, include_tree=True
+            )
+        self.assertIn("unique_marker_file.py", prompt)
+
+    def test_minimal_prompt_is_terse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            full = build_system_prompt(PathPolicy(tmp), tools=True)
+            minimal = build_system_prompt(PathPolicy(tmp), minimal=True)
+        self.assertNotIn("<tool_call>", minimal)
+        self.assertLess(len(minimal), len(full))
+
     def test_model_display_name(self):
         self.assertEqual(model_display_name("models/Qwen2.5-Coder-7B.Q6_K.gguf"),
                          "Qwen2.5-Coder-7B.Q6_K")
